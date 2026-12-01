@@ -545,8 +545,19 @@
     function renderAdminEditor() {
         const editor = document.getElementById('adminEditor');
         editor.innerHTML = '';
-        const allSubjects = new Set();
-        Object.values(scheduleData).forEach(d => Object.values(d).forEach(arr => (arr || []).forEach(l => { if (l && l.subject) allSubjects.add(l.subject.trim()); })));
+           const allSubjects = new Set();
+  Object.values(scheduleData).forEach(d => Object.values(d).forEach(arr => (arr || []).forEach(l => {
+    if (l && l.subject) {
+      const s = l.subject.trim();
+      if (/інформатика/i.test(s)) {
+        allSubjects.add("Інформатика (1 група)");
+        allSubjects.add("Інформатика (2 група)");
+      } else {
+        allSubjects.add(s);
+      }
+    }
+  })));
+
 
         const linksDayEl = document.createElement('div');
         linksDayEl.className = 'admin-day';
