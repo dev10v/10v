@@ -90,6 +90,9 @@
         .btn.active { background-color: rgba(255, 255, 255, 0.1); color: var(--text-main); box-shadow: 0 2px 10px rgba(0,0,0,0.25); }
 
         /* Сетка */
+        .controls[hidden] { display: none; }
+        .vacation { grid-column: 1 / -1; text-align: center; padding: 48px 16px; background: var(--card-bg); border: 1px solid var(--card-border); border-radius: var(--radius); }
+        .vacation p { margin-top: 12px; color: #c4c4ce; }
         .schedule-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; width: 100%; }
         .day-column { display: flex; flex-direction: column; gap: 16px; }
         .day-title { font-size: 18px; font-weight: 700; text-align: center; padding-bottom: 12px; border-bottom: 1px solid var(--card-border); }
@@ -163,6 +166,8 @@
         .admin-header h2 { font-size: 24px; margin-bottom: 18px; padding-right: 40px; }
         .admin-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--card-border); }
         .admin-toolbar label { font-size: 14px; color: var(--text-muted); font-weight: 600; }
+        #vacationFields:not([hidden]) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        #vacationUntil { min-width: 0; color-scheme: dark; }
         .admin-select { background: #0a0a0c; color: white; border: 1px solid #333; padding: 10px 14px; border-radius: 8px; font-family: inherit; min-width: 260px; }
         .admin-editor { overflow-y: auto; flex: 1; padding-right: 10px; scrollbar-width: thin; }
         .admin-day { margin-bottom: 26px; }
@@ -282,11 +287,16 @@
         </div>
         <div class="admin-toolbar">
             <label for="forceModeSelect">Режим тижня:</label>
-            <select class="admin-select" id="forceModeSelect">
+            <select class="admin-select" id="forceModeSelect" onchange="updateVacationFields()">
                 <option value="auto">Авто (за розрахунком)</option>
                 <option value="online">Примусово Онлайн</option>
                 <option value="offline">Примусово Очно</option>
+                <option value="vacation">Примусово Канікули</option>
             </select>
+            <div id="vacationFields" hidden>
+                <label for="vacationUntil">Перший день занять</label>
+                <input class="admin-select" id="vacationUntil" type="date" required>
+            </div>
         </div>
         <div class="admin-editor" id="adminEditor"></div>
         <div class="admin-actions">
@@ -305,6 +315,9 @@
     let scheduleData = {};
     let currentMode = 'online';
     let forceMode = 'auto';
+    let vacationUntil = '';
+    let resumeMode = 'auto';
+    let subjectLinks = {};
     let startDate = '2026-09-01';
 
     // Токен НЕ хранится в коде: он берётся из URL и отправляется на сервер,
@@ -324,12 +337,12 @@
 
         // Загрузка данных с сервера
         try {
-            const response = await fetch('./data.json');
+            const response = await fetch('./data.json', { cache: 'no-cache' });
             const data = await response.json();
             
             scheduleData = data.scheduleData;
             startDate = data.startDate;
-            forceMode = data.forceMode || 'auto';
+            loadMode(data);
             subjectLinks = data.subjectLinks || {};
             document.getElementById('forceModeSelect').value = forceMode;
 
@@ -343,13 +356,30 @@
 
     // --- ЛОГИКА НЕДЕЛЬ ---
     // Дату берём по Киеву, чтобы неделя не «прыгала» из-за часового пояса устройства.
-    function getKyivToday() {
-        const parts = new Intl.DateTimeFormat('en-CA', {
+    function kyivDateKey() {
+        return new Intl.DateTimeFormat('sv-SE', {
             timeZone: 'Europe/Kyiv',
             year: 'numeric', month: '2-digit', day: '2-digit'
         }).format(new Date());
-        const [year, month, day] = parts.split('-').map(Number);
-        return new Date(year, month - 1, day);
+    }
+
+    function getKyivToday() {
+        return new Date(kyivDateKey() + 'T00:00:00');
+    }
+
+    // vacationUntil — перший навчальний день за київським часом.
+    function loadMode(data) {
+        forceMode = data.forceMode || 'auto';
+        vacationUntil = data.vacationUntil || '';
+        resumeMode = ['online', 'offline'].includes(data.resumeMode) ? data.resumeMode : 'auto';
+        restoreAfterVacation();
+    }
+
+    function restoreAfterVacation() {
+        if (forceMode !== 'vacation' || kyivDateKey() < vacationUntil) return false;
+        forceMode = resumeMode;
+        vacationUntil = '';
+        return true;
     }
 
     function getWeekInfo(date = getKyivToday()) {
@@ -437,6 +467,7 @@
             ? forceMode
             : (weekInfo.isOnlineWeek ? 'online' : 'offline');
         applyWeekStatus(weekMode);
+        document.querySelector('.controls').hidden = weekMode === 'vacation';
 
         // Что открыто сейчас: ручной выбор (запоминается на текущую неделю)
         // или расписание самой недели по умолчанию.
@@ -446,21 +477,25 @@
 
     // --- РУЧНОЕ ПЕРЕКЛЮЧЕНИЕ РАСПИСАНИЙ ---
     function setMode(mode) {
+        if (weekMode === 'vacation') return;
         saveMode(mode);
         applyMode(mode);
         renderSchedule();
     }
 
-    // Режим сам переключится только с наступлением нового понедельника.
+    // Канікули можуть закінчитися і посеред тижня.
     function checkWeekRollover() {
         const weekInfo = getWeekInfo();
         const key = weekInfo.monday.toDateString();
-        if (key === currentWeekKey) return;
+        if (!restoreAfterVacation() && key === currentWeekKey) return;
 
         initWeekMode();
         renderSchedule();
     }
     setInterval(checkWeekRollover, 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && currentWeekKey) checkWeekRollover();
+    });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) checkWeekRollover();
     });
@@ -483,7 +518,10 @@
         const statusDot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
 
-        if (mode === 'online') {
+        if (mode === 'vacation') {
+            statusText.innerText = 'КАНІКУЛИ';
+            statusDot.style.background = 'var(--accent-orange)';
+        } else if (mode === 'online') {
             statusText.innerText = 'ОНЛАЙН';
             statusDot.style.background = 'var(--accent-green)';
         } else if (mode === 'offline') {
@@ -499,6 +537,7 @@
     function applyMode(mode) {
         currentMode = mode;
         document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+        if (mode === 'vacation') return;
 
         if (mode === 'online') {
             document.getElementById('btn-online').classList.add('active');
@@ -522,10 +561,21 @@
     // --- АДМИНКА ---
     const MODE_LABELS = { online: 'Онлайн', defense: 'Захист України', offline: 'Очно' };
 
+    function updateVacationFields() {
+        const active = document.getElementById('forceModeSelect').value === 'vacation';
+        document.getElementById('vacationFields').hidden = !active;
+        const tomorrow = getKyivToday();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        document.getElementById('vacationUntil').min = tomorrow.toLocaleDateString('sv-SE');
+    }
+
     function openAdmin() {
         if (!ADMIN_TOKEN) return;
+        checkWeekRollover();
         renderAdminEditor();
         document.getElementById('forceModeSelect').value = forceMode;
+        document.getElementById('vacationUntil').value = vacationUntil;
+        updateVacationFields();
         document.getElementById('adminStatus').innerText = '';
         document.getElementById('adminModal').classList.add('active');
     }
@@ -564,8 +614,8 @@
         linksDayEl.innerHTML = `<h3>🎥 Посилання Google Meet по предметах</h3>` +
             Array.from(allSubjects).sort().map(subj => `
                 <div class="admin-row" style="grid-template-columns: 1.5fr 2.5fr; margin-bottom: 8px;">
-                    <div style="font-size:14px; font-weight:600;">${subj}</div>
-                    <input type="text" class="inp-meet-link" data-subj="${subj}" placeholder="https://google.com..." value="${subjectLinks[subj] || ''}">
+                    <div style="font-size:14px; font-weight:600;">${escapeHtml(subj)}</div>
+                    <input type="text" class="inp-meet-link" data-subj="${escapeHtml(subj)}" placeholder="https://google.com..." value="${escapeHtml(subjectLinks[subj])}">
                 </div>
             `).join('');
         editor.appendChild(linksDayEl);
@@ -633,10 +683,20 @@
         return result;
     }
 
-       async function saveSchedule() {
+    async function saveSchedule() {
         if (!ADMIN_TOKEN) return;
         const saveBtn = document.getElementById('saveBtn');
         const status = document.getElementById('adminStatus');
+
+        const selectedMode = document.getElementById('forceModeSelect').value;
+        const settings = { forceMode: selectedMode };
+        if (selectedMode === 'vacation') {
+            updateVacationFields();
+            const date = document.getElementById('vacationUntil');
+            if (!date.reportValidity()) return;
+            settings.vacationUntil = date.value;
+            settings.resumeMode = forceMode === 'vacation' ? resumeMode : forceMode;
+        }
 
         let ghToken = localStorage.getItem('gh_admin_token');
         if (!ghToken) {
@@ -645,16 +705,13 @@
             localStorage.setItem('gh_admin_token', ghToken.trim());
         }
 
-        forceMode = document.getElementById('forceModeSelect').value;
         const newSchedule = collectAdminData();
-     const newLinks = {};
-document.querySelectorAll('.inp-meet-link').forEach(inp => {
-    if (inp.value.trim()) newLinks[inp.dataset.subj] = inp.value.trim();
-});
-subjectLinks = newLinks;
-const payloadObj = { startDate, forceMode, subjectLinks: newLinks, scheduleData: newSchedule };
-
-           
+        const newLinks = { ...subjectLinks };
+        document.querySelectorAll('.inp-meet-link').forEach(inp => {
+            if (inp.value.trim()) newLinks[inp.dataset.subj] = inp.value.trim();
+            else delete newLinks[inp.dataset.subj];
+        });
+        const payloadObj = { startDate, ...settings, subjectLinks: newLinks, scheduleData: newSchedule };
 
         saveBtn.disabled = true;
         status.innerText = 'Збереження в GitHub...';
@@ -697,8 +754,11 @@ const payloadObj = { startDate, forceMode, subjectLinks: newLinks, scheduleData:
 
             if (!putRes.ok) throw new Error('PUT HTTP ' + putRes.status);
 
-            status.innerText = 'Збережено! Оновлення через 15 сек...';
+            status.innerText = 'Збережено!';
+            loadMode(payloadObj);
+            subjectLinks = newLinks;
             scheduleData = newSchedule;
+            initWeekMode();
             renderSchedule();
             setTimeout(() => { closeAdmin(); saveBtn.disabled = false; }, 1500);
                } catch (e) {
@@ -715,6 +775,16 @@ const payloadObj = { startDate, forceMode, subjectLinks: newLinks, scheduleData:
     function renderSchedule() {
         const grid = document.getElementById('scheduleGrid');
         grid.innerHTML = '';
+        if (currentMode === 'vacation') {
+            const firstDay = new Date(vacationUntil + 'T00:00:00').toLocaleDateString('uk-UA', {
+                day: 'numeric', month: 'long', year: 'numeric'
+            });
+            grid.innerHTML = `<section class="vacation" role="status">
+                <h2>Зараз канікули!</h2>
+                <p>Заняття відновляться ${firstDay}</p>
+            </section>`;
+            return;
+        }
 
         for (const [day, modes] of Object.entries(scheduleData)) {
             const dayCol = document.createElement('div');

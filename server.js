@@ -36,17 +36,30 @@ app.post('/api/schedule', (req, res) => {
         return res.status(403).json({ error: 'Доступ запрещен' });
     }
 
-    const { startDate, forceMode, scheduleData } = req.body || {};
+    const { startDate, forceMode, vacationUntil, resumeMode, subjectLinks, scheduleData } = req.body || {};
 
     if (!scheduleData || typeof scheduleData !== 'object') {
         return res.status(400).json({ error: 'Некорректные данные расписания' });
     }
 
+    const regularModes = ['auto', 'online', 'offline'];
     const cleanData = {
         startDate: startDate || '2026-09-01',
-        forceMode: ['auto', 'online', 'offline'].includes(forceMode) ? forceMode : 'auto',
+        forceMode: regularModes.includes(forceMode) ? forceMode : 'auto',
+        subjectLinks: subjectLinks || {},
         scheduleData
     };
+    if (forceMode === 'vacation') {
+        const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+        const date = new Date(vacationUntil + 'T00:00:00Z');
+        if (typeof vacationUntil !== 'string' || isNaN(date.getTime()) ||
+            date.toISOString().slice(0, 10) !== vacationUntil || vacationUntil <= today) {
+            return res.status(400).json({ error: 'Вкажіть перший день занять після канікул' });
+        }
+        cleanData.forceMode = 'vacation';
+        cleanData.vacationUntil = vacationUntil;
+        cleanData.resumeMode = regularModes.includes(resumeMode) ? resumeMode : 'auto';
+    }
 
     fs.writeFile(DATA_FILE, JSON.stringify(cleanData, null, 2) + '\n', 'utf8', (err) => {
         if (err) {
